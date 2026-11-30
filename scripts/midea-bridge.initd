@@ -1,0 +1,34 @@
+#!/bin/sh /etc/rc.common
+# procd service for midea-thermostat-bridge (OpenWrt/TinaLinux).
+# Installed to /etc/init.d/midea-bridge and linked from /etc/rc.d/S99midea-bridge
+# by scripts/deploy.sh. Arguments (broker, login, interval, --dry-run) live in
+# /data/midea-bridge/bridge.args and bridge.env (both root-only), so this file
+# holds no secrets.
+
+START=99
+STOP=10
+USE_PROCD=1
+
+BIN=/data/midea-bridge/midea-thermostat-bridge
+ARGS=/data/midea-bridge/bridge.args
+ENVF=/data/midea-bridge/bridge.env   # MQTT_USER / MQTT_PASS (mode 600)
+
+start_service() {
+	[ -x "$BIN" ] || { echo "midea-bridge: $BIN missing"; return 1; }
+	[ -f "$ARGS" ] || { echo "midea-bridge: $ARGS missing"; return 1; }
+
+	# Credentials come from the environment, not argv, so they never show up in `ps`.
+	MQTT_USER=""; MQTT_PASS=""
+	[ -f "$ENVF" ] && . "$ENVF"
+
+	procd_open_instance
+	[ -n "$MQTT_USER" ] && procd_set_param env MQTT_USER="$MQTT_USER" MQTT_PASS="$MQTT_PASS"
+	# shellcheck disable=SC2046
+	procd_set_param command "$BIN" $(cat "$ARGS")
+	# restart after a crash (threshold s, timeout s, retries); retries=0 = forever
+	procd_set_param respawn 3600 10 0
+	# bridge logs go to the system log: logread | grep mstation
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
