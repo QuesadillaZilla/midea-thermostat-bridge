@@ -1,6 +1,6 @@
 # midea-thermostat-bridge
 
-> Unofficial. Writes commands to a live HVAC controller. Use at your own risk. Full write-up: [docs/index.md](docs/index.md).
+> **Work in progress, unofficial.** Tested on one unit only; some parts are still being figured out. Writes commands to a live HVAC controller. Use at your own risk (MIT licensed, no warranty). Full write-up: [docs/index.md](docs/index.md).
 
 Local Home Assistant control for a **Midea M-Station smart thermostat (MTL04-1)**,
 with **no cloud**. A tiny static agent runs *on* the thermostat, reads its live

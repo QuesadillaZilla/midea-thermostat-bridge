@@ -2,7 +2,7 @@
 
 How I connected a **Midea M-Station smart thermostat (MTL04-1)** directly to Home Assistant over local MQTT, with the manufacturer's cloud no longer involved.
 
-> **Read this first.** This project writes commands into a live HVAC controller. It worked on one unit, one firmware, one house. It is not an official or supported method, and the control frames come from a third-party reverse-engineering project plus my own captures. Try it only on a unit you own, stand at the thermostat for the first tests, and expect to adapt it. No warranty.
+> **Work in progress.** This is a running log of an unfinished project, not a finished guide. It works on my one unit, one firmware, one house, and there are open questions listed below. It is not an official or supported method, and the control frames come from a third-party reverse-engineering project plus my own captures. This writes commands into a live HVAC controller: try it only on a unit you own, stand at the thermostat for the first tests, and expect to adapt it. No warranty, and things here may be wrong or change.
 
 ## The problem
 
@@ -84,7 +84,7 @@ I originally added a one-minute lockout between mode changes. In real use it loc
 
 I blocked the thermostat's **internet** on the router, not on the device, and left its local network access alone. ADB, MQTT and the bridge keep working. Reserve the unit's IP address in the router first so the rule keeps matching.
 
-## What is not covered
+## What is not covered, and what we are still figuring out
 
 - **Off and auto** modes: no captured frames.
 - **Fan**: the thermostat handles it, by design.
@@ -96,7 +96,9 @@ I blocked the thermostat's **internet** on the router, not on the device, and le
 - A second entity publishes the thermostat's raw sensor reading at 0.1 F resolution, since the displayed temperature moves in whole degrees.
 - Apple Home shows the unit as a plain thermostat tile; HA adds a separate fan service only for entities that report fan modes.
 
-## Reproducing this
+## Reproducing this (at your own risk)
+
+These steps are what worked for me so far. They are not a tested, polished procedure.
 
 You need: the thermostat on your network, an MQTT broker (Mosquitto works), Home Assistant with the MQTT integration, Go to build, and Android platform tools for ADB.
 
@@ -107,6 +109,17 @@ You need: the thermostat on your network, an MQTT broker (Mosquitto works), Home
 5. Block the unit's internet at the router.
 
 The code, tests and deploy scripts are in this repository.
+
+## Still open
+
+- Whether the `off` and `auto` modes can be controlled (no frames captured yet).
+- How to start and stop dry mode from Home Assistant (needs a captured command, and warm weather to test).
+- What the supported-modes bitmask in the log (`available_mode`) encodes.
+- How often the unit itself refreshes its raw temperature reading.
+- Long-term stability: it has only been running for days, and I have not tested firmware updates (which is one reason to block the unit's internet).
+- Other units and firmware versions: untested.
+
+Findings here may be corrected as I learn more.
 
 ## Credits
 
