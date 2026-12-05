@@ -91,3 +91,21 @@ func TestReadStateCarryForward(t *testing.T) {
 		t.Errorf("humidity not updated: %v", st.Humidity)
 	}
 }
+
+// Captured on the unit by cycling modes: off=0, heat=1, cool=2, auto=4
+// (auto_state stays 2 afterwards). Unknown values must not read as "off".
+func TestModeStrings(t *testing.T) {
+	for raw, want := range map[int]string{0: "off", 1: "heat", 2: "cool", 4: "auto"} {
+		if got := modeString(raw); got != want {
+			t.Errorf("modeString(%d) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestAutoModeIsNotOff(t *testing.T) {
+	s := State{ModeRaw: 4, HeatSetpoint: 67, CoolSetpoint: 67, CurrentRaw: 6800}
+	s.derive()
+	if s.Mode != "auto" || s.Action != "idle" {
+		t.Errorf("mode 4: mode=%q action=%q, want auto/idle", s.Mode, s.Action)
+	}
+}

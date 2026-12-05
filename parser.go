@@ -16,7 +16,7 @@ import (
 // raw fields (json:"-") are intermediate values kept for carry-forward.
 type State struct {
 	// Raw values straight from the log.
-	ModeRaw       int           `json:"-"` // page_ui_refresh_background mode=   (1=heat,2=cool,0=off,3=auto*)
+	ModeRaw       int           `json:"-"` // page_ui_refresh_background mode=   (0=off,1=heat,2=cool,4=auto; confirmed on the unit)
 	CurrentRaw    int           `json:"-"` // sensor_temp (displayed temp * 100)
 	HeatSetpoint  int           `json:"-"` // heatTemperValue
 	CoolSetpoint  int           `json:"-"` // coolTemperValue
@@ -48,7 +48,7 @@ func modeString(raw int) string {
 		return "heat"
 	case 2:
 		return "cool"
-	case 3:
+	case 3, 4: // auto was captured as 4; 3 is an unverified guess kept as auto
 		return "auto"
 	default:
 		return "off"
