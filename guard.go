@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -118,14 +119,18 @@ func (m *ModeLimiter) Take() (ok bool, wait time.Duration) {
 // published copy: guards and verification always use the real state.
 type optimistic struct {
 	until    time.Time
-	mode     string // requested mode, "" if the command was a temperature
-	tempMode string // the mode a temperature command applies to
-	temp     int    // requested setpoint, 0 if the command was a mode
+	hold     time.Duration // how long to show it; 0 = 3 s
+	mode     string        // requested mode, "" if the command was a temperature
+	tempMode string        // the mode a temperature command applies to
+	temp     int           // requested setpoint, 0 if the command was a mode
 }
 
 func modeRaw(mode string) int {
-	if mode == "cool" {
+	switch mode {
+	case "cool":
 		return 2
+	case "off":
+		return 4
 	}
 	return 1 // heat
 }
@@ -134,6 +139,7 @@ func modeRaw(mode string) int {
 func (o optimistic) overlay(s State) State {
 	if o.mode != "" {
 		s.ModeRaw = modeRaw(o.mode)
+		s.derive()
 	}
 	if o.temp > 0 && s.Mode == o.tempMode {
 		if s.Mode == "cool" {
@@ -144,4 +150,64 @@ func (o optimistic) overlay(s State) State {
 	}
 	s.derive()
 	return s
+}
+
+// Kinds of command a mode request turns into.
+const (
+	cmdNone        = ""          // nothing to send
+	cmdMode        = "mode"      // heat <-> cool frame (unit is on)
+	cmdPowerOff    = "power-off" // touchscreen's Off message
+	cmdPowerOnHeat = "power-on"  // touchscreen's "turn on in heat" message
+)
+
+// planModeCmd decides what a mode request from Home Assistant becomes.
+// Off is a power message and not a mode frame. Turning on is only known for
+// heat (the only power-on message captured), at lastSetpoint (the last
+// setpoint seen while the unit was on), clamped to the unit's limits.
+// Anything else is refused, never guessed.
+func planModeCmd(s State, req string, lastSetpoint int) (kind string, setpoint int, why string) {
+	if req == "off" {
+		if s.Mode == "off" {
+			return cmdNone, 0, "already off; nothing to send"
+		}
+		return cmdPowerOff, 0, fmt.Sprintf("switching %s -> off", s.Mode)
+	}
+	if s.Mode == "off" {
+		if req != "heat" {
+			return cmdNone, 0, fmt.Sprintf("turning on in %q is not supported (only heat; no power-on message captured for it)", req)
+		}
+		if lastSetpoint <= 0 {
+			return cmdNone, 0, "no setpoint is known yet to turn on with; turn it on once at the unit"
+		}
+		sp := limitsFrom(s).clamp(lastSetpoint)
+		return cmdPowerOnHeat, sp, fmt.Sprintf("turning on in heat at %d F", sp)
+	}
+	if send, why := planMode(s, req); send {
+		return cmdMode, 0, why
+	} else {
+		return cmdNone, 0, why
+	}
+}
+
+var errNotConfirmed = errors.New("not confirmed by the unit")
+
+// confirmWithResend sends a command and waits for the unit to show it; if it
+// does not within wait, it sends the same command again, up to attempts times.
+// This exists because the touchscreen sometimes ignores the first injected
+// change after a touchscreen press, and a repeat is accepted (seen on the unit).
+// Only for idempotent commands (power on/off). It returns how many sends it made.
+func confirmWithResend(attempts int, wait, poll time.Duration, send func() error, applied func() bool) (int, error) {
+	for i := 1; i <= attempts; i++ {
+		if err := send(); err != nil {
+			return i, err
+		}
+		deadline := time.Now().Add(wait)
+		for time.Now().Before(deadline) {
+			time.Sleep(poll)
+			if applied() {
+				return i, nil
+			}
+		}
+	}
+	return attempts, errNotConfirmed
 }

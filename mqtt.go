@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -30,6 +31,9 @@ type Bridge struct {
 	pendingTemp int
 
 	modeLimit ModeLimiter
+
+	powerMu sync.Mutex // serializes power commands (they can take a minute to confirm)
+	lastSP  int        // last setpoint seen while the unit was on; used to turn it back on
 
 	lastRaw   float64 // last raw sensor temperature published (0.1 F)
 	lastRawAt time.Time
@@ -108,6 +112,9 @@ func (b *Bridge) refresh() State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.state = ReadState(b.cfg, b.state)
+	if (b.state.Mode == "heat" || b.state.Mode == "cool") && b.state.Setpoint > 0 {
+		b.lastSP = b.state.Setpoint
+	}
 	return b.state
 }
 
@@ -160,7 +167,10 @@ func (b *Bridge) setOptimistic(o optimistic) {
 	if b.cfg.DryRun {
 		return
 	}
-	o.until = time.Now().Add(3 * time.Second)
+	if o.hold <= 0 {
+		o.hold = 3 * time.Second
+	}
+	o.until = time.Now().Add(o.hold)
 	b.mu.Lock()
 	b.opt = o
 	b.mu.Unlock()
@@ -254,9 +264,19 @@ func (b *Bridge) onModeCmd(_ mqtt.Client, m mqtt.Message) {
 		b.result("mode", mode, "refused: "+err.Error())
 		return
 	}
-	send, why := planMode(s, mode)
-	if !send {
+	b.mu.Lock()
+	last := b.lastSP
+	b.mu.Unlock()
+	if last <= 0 {
+		last = s.Setpoint
+	}
+	kind, sp, why := planModeCmd(s, mode, last)
+	if kind == cmdNone {
 		b.result("mode", mode, "skipped: "+why)
+		return
+	}
+	if kind != cmdMode {
+		go b.applyPower(kind, mode, sp, why)
 		return
 	}
 	if ok, wait := b.modeLimit.Take(); !ok {
@@ -270,6 +290,44 @@ func (b *Bridge) onModeCmd(_ mqtt.Client, m mqtt.Message) {
 	}
 	b.setOptimistic(optimistic{mode: mode})
 	b.verify("mode", mode, func(n State) bool { return n.Mode == mode })
+}
+
+// applyPower turns the unit off, or on in heat, with the touchscreen's own
+// power messages. The screen sometimes ignores the first injected change after
+// a touchscreen press, so the command is repeated until the unit shows it
+// (up to 3 sends). HA shows the requested state meanwhile.
+func (b *Bridge) applyPower(kind, mode string, sp int, why string) {
+	b.powerMu.Lock()
+	defer b.powerMu.Unlock()
+	const attempts = 3
+	log.Print(why)
+	if b.cfg.DryRun {
+		b.result("mode", mode, "dry-run: nothing was sent")
+		return
+	}
+	want := "heat"
+	o := optimistic{mode: "heat", tempMode: "heat", temp: sp}
+	send := func() error { return b.ctrl.SendPower(true, "heat", sp) }
+	if kind == cmdPowerOff {
+		want = "off"
+		o = optimistic{mode: "off"}
+		send = func() error { return b.ctrl.SendPower(false, "", 0) }
+	}
+	o.hold = time.Duration(attempts)*b.cfg.VerifyWait + 5*time.Second
+	b.setOptimistic(o)
+	start := time.Now()
+	n, err := confirmWithResend(attempts, b.cfg.VerifyWait, 250*time.Millisecond, send,
+		func() bool { return b.refresh().Mode == want })
+	b.clearOptimistic()
+	b.PublishState() // HA now shows what the unit really reports
+	switch {
+	case err == nil:
+		b.result("mode", mode, fmt.Sprintf("CONFIRMED by the unit after %s (%d send(s))", time.Since(start).Round(10*time.Millisecond), n))
+	case errors.Is(err, errNotConfirmed):
+		b.result("mode", mode, fmt.Sprintf("NOT CONFIRMED after %d sends over %s: the unit did not report the change", n, time.Since(start).Round(time.Second)))
+	default:
+		b.result("mode", mode, "FAILED: "+err.Error())
+	}
 }
 
 // ---- verification ----------------------------------------------------------

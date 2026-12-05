@@ -39,7 +39,7 @@ I wrote a small Go program (static ARM binary, no dependencies on the unit) that
 Details worth knowing:
 
 - Displayed temperature is the raw sensor value divided by 100.
-- Mode values: heat = 1, cool = 2 (I confirmed these on the unit); off and auto are assumed 0 and 3.
+- Mode values in the UI log: auto = 0, heat = 1, cool = 2, off = 4 (all confirmed by pressing each on the touchscreen and in the app). Off is really a power flag; the unit keeps its mode.
 - `fan_state` means "fan running", not a speed, so I publish it read-only.
 - The log's own timestamps and the system log's timestamps differ by a few seconds, and the log is cleared at boot.
 - I only publish to MQTT when something Home Assistant can see actually changes (plus a 60 s heartbeat). Publishing on every sensor wobble made the thermostat card flicker.
@@ -70,9 +70,15 @@ Safeguards, all unit-tested:
 | Limits | Clamps to 60-86 F intersected with the unit's own limits |
 | No-ops | Skips a command equal to the current value, then re-syncs Home Assistant |
 | Debounce | One frame, 0.4 s after the last slider move |
-| Only heat/cool | Off and auto are never sent, because no frame was captured |
+| Only what was captured | Heat/cool frames, power-off, and power-on into heat. Cool/auto from Off and Auto are refused: no message captured |
 
 I originally added a one-minute lockout between mode changes. In real use it locked me out with no explanation, so it is **off by default** now. Manual control should never feel broken.
+
+### Off and on
+
+Off is not a mode frame. The touchscreen sends a small key/value message into the same queue (tag 0, then 8-byte key/value entries; setpoints as float32). I captured them by freezing the control daemon for 25 seconds with `SIGSTOP`, pressing the button, draining the queue with `msgrcv`, putting the messages back and unfreezing (`cmd/qpeek`). Power off is one entry, key 0 = 0. Power on into heat is six entries ending with the setpoint. Both are byte-for-byte tests in the repo.
+
+One quirk: after a touchscreen press, the screen sometimes ignores the first injected change, and a repeat is accepted even when the control daemon already has the new state. So the bridge sends, waits for the screen's own log to show the change, and resends (up to 3 sends) if it does not. Home Assistant shows the requested state meanwhile.
 
 ## Problems along the way
 
@@ -86,7 +92,7 @@ I blocked the thermostat's **internet** on the router, not on the device, and le
 
 ## What is not covered, and what we are still figuring out
 
-- **Off and auto** modes: no captured frames.
+- **Auto**, and turning on into **cool**: no captured message.
 - **Fan**: the thermostat handles it, by design.
 - **Dry mode (dehumidify):** the app has a timed dehumidify session (15/30/45/60 min, cool or auto only, off below 65 F). The log shows its state (`smart_dehum_open`, `dehum_interval`, `dehum_time_left`) but I have not captured a start command.
 - **Schedules:** I used Home Assistant for scheduling and left the unit's own schedule off.
@@ -112,7 +118,8 @@ The code, tests and deploy scripts are in this repository.
 
 ## Still open
 
-- Whether the `off` and `auto` modes can be controlled (no frames captured yet).
+- Auto, and power-on into cool: no captured messages yet.
+- Why the screen sometimes ignores the first injected power change after a touchscreen press (the resend works around it).
 - How to start and stop dry mode from Home Assistant (needs a captured command, and warm weather to test).
 - What the supported-modes bitmask in the log (`available_mode`) encodes.
 - How often the unit itself refreshes its raw temperature reading.
