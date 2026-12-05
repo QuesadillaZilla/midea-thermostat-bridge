@@ -92,10 +92,10 @@ func TestReadStateCarryForward(t *testing.T) {
 	}
 }
 
-// Captured on the unit by cycling modes: off=0, heat=1, cool=2, auto=4
-// (auto_state stays 2 afterwards). Unknown values must not read as "off".
+// Captured on the unit by pressing each mode in the app and watching the log:
+// auto=0, heat=1, cool=2, off=4 (Heat->Off gave 4 twice; Off->Auto gave 0).
 func TestModeStrings(t *testing.T) {
-	for raw, want := range map[int]string{0: "off", 1: "heat", 2: "cool", 4: "auto"} {
+	for raw, want := range map[int]string{0: "auto", 1: "heat", 2: "cool", 4: "off"} {
 		if got := modeString(raw); got != want {
 			t.Errorf("modeString(%d) = %q, want %q", raw, got, want)
 		}
@@ -103,9 +103,9 @@ func TestModeStrings(t *testing.T) {
 }
 
 func TestAutoModeIsNotOff(t *testing.T) {
-	s := State{ModeRaw: 4, HeatSetpoint: 67, CoolSetpoint: 67, CurrentRaw: 6800}
+	s := State{ModeRaw: 0, HeatSetpoint: 67, CoolSetpoint: 67, CurrentRaw: 6800}
 	s.derive()
 	if s.Mode != "auto" || s.Action != "idle" {
-		t.Errorf("mode 4: mode=%q action=%q, want auto/idle", s.Mode, s.Action)
+		t.Errorf("mode 0: mode=%q action=%q, want auto/idle", s.Mode, s.Action)
 	}
 }
