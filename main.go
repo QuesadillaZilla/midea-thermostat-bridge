@@ -10,9 +10,12 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -66,7 +69,12 @@ func main() {
 	flag.DurationVar(&cfg.ModeGap, "mode-gap", 0, "minimum time between mode changes (0 = no limit)")
 	flag.DurationVar(&cfg.VerifyWait, "verify-wait", 25*time.Second, "how long to wait for the unit to confirm a command")
 	once := flag.Bool("once", false, "parse the log once, print state as JSON, and exit (no MQTT)")
+	power := flag.String("power", "", "send ONE power message and exit (no MQTT): off, or heat:<setpointF> (e.g. heat:67)")
 	flag.Parse()
+
+	if *power != "" {
+		os.Exit(sendPowerOnce(cfg, *power))
+	}
 
 	if *once {
 		s := ReadState(cfg, State{})
@@ -97,4 +105,27 @@ func main() {
 			return
 		}
 	}
+}
+
+// sendPowerOnce sends a single touchscreen-style power message, for testing by
+// hand with the bridge service stopped. It returns the process exit code.
+func sendPowerOnce(cfg Config, spec string) int {
+	ctrl := &Controller{QueuePath: cfg.QueuePath, ProjID: cfg.ProjID, DryRun: cfg.DryRun}
+	var err error
+	switch {
+	case spec == "off":
+		err = ctrl.SendPower(false, "", 0)
+	case strings.HasPrefix(spec, "heat:"):
+		var f int
+		if f, err = strconv.Atoi(strings.TrimPrefix(spec, "heat:")); err == nil {
+			err = ctrl.SendPower(true, "heat", f)
+		}
+	default:
+		err = fmt.Errorf("unknown -power value %q (use off or heat:<setpointF>)", spec)
+	}
+	if err != nil {
+		log.Printf("power: %v", err)
+		return 1
+	}
+	return 0
 }

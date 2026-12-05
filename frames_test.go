@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
+	"encoding/hex"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +93,67 @@ func TestMessageLayout(t *testing.T) {
 	for i, b := range frame {
 		if mtext[12+i] != b {
 			t.Fatalf("frame byte %d mismatch: 0x%02x vs 0x%02x", i, mtext[12+i], b)
+		}
+	}
+}
+
+// Captured with qpeek while pressing the touchscreen (dev_app paused, queue 2).
+// mtext layout: tag u32=0, event u32=0, count u16 big-endian, 2 pad, then
+// 8-byte entries: key u32 LE + value u32 LE (setpoint is a float32).
+func TestPowerOffMatchesTouchscreen(t *testing.T) {
+	got := buildPowerMessage(false, "", 0)
+	want := mustHex(t, "00000000 00000000 0001 0000 0000000000000000")
+	checkMtext(t, got, want)
+}
+
+func TestPowerOnHeatMatchesTouchscreen(t *testing.T) {
+	got := buildPowerMessage(true, "heat", 67)
+	want := mustHex(t, "00000000 00000000 0006 0000"+
+		"0000000001000000"+ // key 0 = 1  (power on)
+		"0300000004000000"+ // key 3 = 4  (mode heat)
+		"1900000000000000"+ // key 25 = 0
+		"1e00000000000000"+ // key 30 = 0
+		"010000000000 8642"+ // key 1 = 67.0 (float)
+		"1f00000000000000") // key 31 = 0
+	checkMtext(t, got, want)
+}
+
+func TestPowerRejectsBadInput(t *testing.T) {
+	if buildPowerMessage(true, "auto", 67) != nil {
+		t.Error("only heat has a captured on-message; auto must be refused")
+	}
+	if buildPowerMessage(true, "heat", 40) != nil || buildPowerMessage(true, "heat", 99) != nil {
+		t.Error("setpoint outside 60-86 must be refused")
+	}
+}
+
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+	s = strings.ReplaceAll(s, " ", "")
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// checkMtext compares the meaningful bytes and requires the rest to be zero
+// padding, and the whole thing to be a full-size queue message with mtype 1.
+func checkMtext(t *testing.T, buf, want []byte) {
+	t.Helper()
+	if len(buf) != longSize+msgBufSize {
+		t.Fatalf("message is %d bytes, want %d", len(buf), longSize+msgBufSize)
+	}
+	if buf[0] != 1 || buf[1] != 0 || buf[2] != 0 || buf[3] != 0 {
+		t.Errorf("mtype bytes = % x, want 01 00 00 00", buf[:4])
+	}
+	mtext := buf[longSize:]
+	if !bytes.Equal(mtext[:len(want)], want) {
+		t.Errorf("mtext =\n % x\nwant\n % x", mtext[:len(want)], want)
+	}
+	for i, c := range mtext[len(want):] {
+		if c != 0 {
+			t.Fatalf("nonzero padding at %d", len(want)+i)
 		}
 	}
 }

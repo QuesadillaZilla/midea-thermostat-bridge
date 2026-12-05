@@ -44,11 +44,28 @@ func (c *Controller) SendMode(mode string) error {
 	return c.send(frame)
 }
 
+// SendPower sends the touchscreen's power message: off, or on into heat at setpointF.
+func (c *Controller) SendPower(on bool, mode string, setpointF int) error {
+	buf := buildPowerMessage(on, mode, setpointF)
+	if buf == nil {
+		return fmt.Errorf("no captured power message for on=%v mode=%q setpoint=%d", on, mode, setpointF)
+	}
+	if c.DryRun {
+		log.Printf("[dry-run] would inject power message on=%v mode=%q setpoint=%d", on, mode, setpointF)
+		return nil
+	}
+	return c.inject(buf, fmt.Sprintf("power message on=%v", on))
+}
+
 func (c *Controller) send(frame []byte) error {
 	if c.DryRun {
 		log.Printf("[dry-run] would inject %d-byte frame: % x", len(frame), frame)
 		return nil
 	}
+	return c.inject(buildMessage(frame), fmt.Sprintf("%d-byte frame", len(frame)))
+}
+
+func (c *Controller) inject(buf []byte, what string) error {
 	key, err := ftok(c.QueuePath, c.ProjID)
 	if err != nil {
 		return fmt.Errorf("ftok(%s): %w", c.QueuePath, err)
@@ -57,11 +74,10 @@ func (c *Controller) send(frame []byte) error {
 	if err != nil {
 		return fmt.Errorf("msgget: %w", err)
 	}
-	buf := buildMessage(frame)
 	if err := msgsnd(qid, buf, msgBufSize, ipcNoWait); err != nil {
 		return fmt.Errorf("msgsnd: %w", err)
 	}
-	log.Printf("injected %d-byte frame into queue %d", len(frame), qid)
+	log.Printf("injected %s into queue %d", what, qid)
 	return nil
 }
 

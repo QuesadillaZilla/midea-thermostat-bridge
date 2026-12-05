@@ -1,6 +1,9 @@
 package main
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"math"
+)
 
 // Control-frame construction. Pure (no syscalls) so it builds and is testable
 // on any platform; the actual queue injection lives in control.go (linux/arm).
@@ -68,6 +71,44 @@ func buildMessage(frame []byte) []byte {
 	binary.LittleEndian.PutUint32(mtext[4:], eventMsmartFrame)
 	binary.LittleEndian.PutUint32(mtext[8:], uint32(len(frame)))
 	copy(mtext[12:], frame)
+	return buf
+}
+
+// kvEntry is one key/value pair of a UI "event 0" control message. Captured on
+// the unit: power off is the single entry 0=0; power on from the touchscreen is
+// 0=1 (power), 3=4 (mode, heat), 25=0, 30=0, 1=<float32 setpoint>, 31=0.
+type kvEntry struct{ key, val uint32 }
+
+// buildPowerMessage builds the queue message the touchscreen sends for power
+// off (on=false) or for power on into heat at setpointF (on=true, mode "heat").
+// It returns nil for anything with no captured example: other modes, or a
+// setpoint outside 60-86.
+func buildPowerMessage(on bool, mode string, setpointF int) []byte {
+	var entries []kvEntry
+	if !on {
+		entries = []kvEntry{{0, 0}}
+	} else {
+		if mode != "heat" || setpointF < minTempF || setpointF > maxTempF {
+			return nil
+		}
+		entries = []kvEntry{
+			{0, 1},
+			{3, 4},
+			{25, 0},
+			{30, 0},
+			{1, math.Float32bits(float32(setpointF))},
+			{31, 0},
+		}
+	}
+	buf := make([]byte, longSize+msgBufSize)
+	binary.LittleEndian.PutUint32(buf[0:], 1) // mtype = 1
+	mtext := buf[longSize:]                   // tag (0..3) and event (4..7) stay 0
+	binary.BigEndian.PutUint16(mtext[8:], uint16(len(entries)))
+	for i, e := range entries {
+		o := 12 + 8*i
+		binary.LittleEndian.PutUint32(mtext[o:], e.key)
+		binary.LittleEndian.PutUint32(mtext[o+4:], e.val)
+	}
 	return buf
 }
 

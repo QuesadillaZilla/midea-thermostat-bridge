@@ -26,3 +26,10 @@ func (c *Controller) SendMode(mode string) error {
 	}
 	return fmt.Errorf("control path only runs on the linux/arm device")
 }
+
+func (c *Controller) SendPower(on bool, mode string, setpointF int) error {
+	if buildPowerMessage(on, mode, setpointF) == nil {
+		return fmt.Errorf("no captured power message for on=%v mode=%q setpoint=%d", on, mode, setpointF)
+	}
+	return fmt.Errorf("control path only runs on the linux/arm device")
+}
